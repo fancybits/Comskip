@@ -46,13 +46,28 @@ double test_pts = 0.0;
 #include <libavutil/samplefmt.h>
 #include <libswscale/swscale.h>
 
-// FFmpeg 7 removed AVCodecContext.ticks_per_frame; decoders fold its effect
-// into framerate, so the ticks divisor collapses to 1.
+// 2 for a codec with fields (H.264, MPEG-2), where a frame can last a half or
+// one and a half times as long as its neighbors. FFmpeg 7 deprecates
+// AVCodecContext.ticks_per_frame for the codec's descriptor.
 #if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 0, 0)
-#define DEC_TICKS_PER_FRAME(ctx) 1
+static int dec_ticks_per_frame(const AVCodecContext *ctx)
+{
+    const AVCodecDescriptor *desc = avcodec_descriptor_get(ctx->codec_id);
+    return desc && (desc->props & AV_CODEC_PROP_FIELDS) ? 2 : 1;
+}
+#define DEC_TICKS_PER_FRAME(ctx) dec_ticks_per_frame(ctx)
 #else
 #define DEC_TICKS_PER_FRAME(ctx) ((ctx)->ticks_per_frame)
 #endif
+
+// The time a frame lasts, in seconds. FFmpeg 7 no longer sets a decoder's
+// time_base, so the frame rate comes first.
+static double dec_frame_delay(const AVCodecContext *ctx)
+{
+    if (ctx->framerate.num && ctx->framerate.den)
+        return 1 / av_q2d(ctx->framerate);
+    return av_q2d(ctx->time_base) * DEC_TICKS_PER_FRAME(ctx);
+}
 
 #ifdef HARDWARE_DECODE
 #include <fftools/ffmpeg.h>
@@ -1427,14 +1442,7 @@ static int    prev_strange_framenum = 0;
             is->pFrame = newframe;
         }
 
-        if(is->dec_ctx->framerate.den && is->dec_ctx->framerate.num)
-        {
-            frame_delay = (1/ av_q2d(is->dec_ctx->framerate) ) /* * is->dec_ctx->ticks_per_frame */ ;
-        }
-        else
-        {
-           frame_delay = av_q2d(is->dec_ctx->time_base) * DEC_TICKS_PER_FRAME(is->dec_ctx) ;
-        }
+        frame_delay = dec_frame_delay(is->dec_ctx);
 
 //        frame_delay = av_q2d(is->dec_ctx->time_base) * DEC_TICKS_PER_FRAME(is->dec_ctx) ;
         repeat = av_stream_get_parser(is->video_st) ? av_stream_get_parser(is->video_st)->repeat_pict: 4;
@@ -2214,7 +2222,7 @@ again:
         else
         {
             Debug(10, "Warning, no stream frame rate, deriving from codec\n");
-            is->fps = 1/(av_q2d(is->dec_ctx->time_base) * DEC_TICKS_PER_FRAME(is->dec_ctx) );
+            is->fps = 1/dec_frame_delay(is->dec_ctx);
         }
         set_fps( 1.0 / is->fps);
 //        Debug(1, "Stream frame rate is %5.3f f/s\n", is->fps);
@@ -2598,7 +2606,7 @@ nextpacket:
 
                     if ((live_tv && retries < live_tv_retries) /* || (selftest == 3 && retries == 0) */)
                     {
-                        double frame_delay = av_q2d(is->dec_ctx->time_base) * DEC_TICKS_PER_FRAME(is->dec_ctx);
+                        double frame_delay = dec_frame_delay(is->dec_ctx);
 //                    uint64_t retry_target;
                         if (retries == 0)
                         {
