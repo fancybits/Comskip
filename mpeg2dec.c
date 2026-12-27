@@ -48,11 +48,14 @@ double test_pts = 0.0;
 
 // 2 for a codec with fields (H.264, MPEG-2), where a frame can last a half or
 // one and a half times as long as its neighbors. FFmpeg 7 deprecates
-// AVCodecContext.ticks_per_frame for the codec's descriptor.
+// AVCodecContext.ticks_per_frame for the codec's descriptor, which says that
+// MPEG-1 has fields, too. It doesn't.
 #if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 0, 0)
 static int dec_ticks_per_frame(const AVCodecContext *ctx)
 {
     const AVCodecDescriptor *desc = avcodec_descriptor_get(ctx->codec_id);
+    if (ctx->codec_id == AV_CODEC_ID_MPEG1VIDEO)
+        return 1;
     return desc && (desc->props & AV_CODEC_PROP_FIELDS) ? 2 : 1;
 }
 #define DEC_TICKS_PER_FRAME(ctx) dec_ticks_per_frame(ctx)
@@ -1444,7 +1447,6 @@ static int    prev_strange_framenum = 0;
 
         frame_delay = dec_frame_delay(is->dec_ctx);
 
-//        frame_delay = av_q2d(is->dec_ctx->time_base) * DEC_TICKS_PER_FRAME(is->dec_ctx) ;
         repeat = av_stream_get_parser(is->video_st) ? av_stream_get_parser(is->video_st)->repeat_pict: 4;
 
  //       if (prev_frame_delay != 0.0 && frame_delay != prev_frame_delay)
