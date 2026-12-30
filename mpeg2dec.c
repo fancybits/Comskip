@@ -1727,16 +1727,18 @@ static int    prev_strange_framenum = 0;
             for (i = 0; i < is->pFrame->nb_side_data; i++) {
                 AVFrameSideData *sd = is->pFrame->side_data[i];
                 if (sd->type != AV_FRAME_DATA_A53_CC) continue;
-                ccDataLen = sd->size + 7;
+                // After a seek or a mid-GOP start, FFmpeg puts the captions of every
+                // picture it skipped on the first one it decodes: more than ccData
+                // holds, and more than the 5-bit count in ccData[5] can say.
+                int len = FFMIN((int)sd->size, 31 * 3);
+                ccDataLen = len + 7;
                 ccData[0] = 'G';
                 ccData[1] = 'A';
                 ccData[2] = '9';
                 ccData[3] = '4';
                 ccData[4] = 3;
-                ccData[5] = sd->size / 3 + 64;
-                for (i=0; i<sd->size; i++) {
-                  ccData[i+7] = sd->data[i];
-                }
+                ccData[5] = len / 3 + 64;
+                memcpy(ccData + 7, sd->data, len);
                 dump_data((char *)ccData, (int)ccDataLen);
                 if (processCC) ProcessCCData();
                 if (output_srt) process_block(ccData, (int)ccDataLen);
